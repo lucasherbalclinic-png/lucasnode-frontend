@@ -293,3 +293,153 @@ export async function checkApiHealth() {
     timeoutMs: 10_000,
   });
 }
+
+/**
+ * Autonomous Remote Pipeline & Directives Client (/api/pipeline/*)
+ */
+export async function getPipelineStages(options = {}) {
+  return apiGet("/api/pipeline/stages", options);
+}
+
+export async function getPipelineRun(runId, options = {}) {
+  return apiGet(`/api/pipeline/runs/${encodeURIComponent(runId)}`, options);
+}
+
+export async function listProjectPipelineRuns(projectId, options = {}) {
+  return apiGet(
+    `/api/pipeline/projects/${encodeURIComponent(projectId)}/runs`,
+    options
+  );
+}
+
+export async function executePipelineDirective(directive, options = {}) {
+  return apiPost(
+    "/api/pipeline/directives/execute",
+    directive?.directive ? directive : { directive },
+    options
+  );
+}
+
+export async function executePipelineDirectiveBatch(directives, options = {}) {
+  return apiPost(
+    "/api/pipeline/directives/execute",
+    { directives: Array.isArray(directives) ? directives : [] },
+    options
+  );
+}
+
+export function triggerAutonomousRemotePipeline(projectId, options = {}) {
+  const {
+    customerId,
+    deploymentId,
+    runId,
+    correlationId,
+    version,
+    targetPort,
+    constraints,
+    metadata,
+    issuedAt,
+    directiveId,
+    requestOptions,
+  } = options;
+
+  return executePipelineDirective(
+    {
+      ...(directiveId ? { directiveId } : {}),
+      ...(issuedAt ? { issuedAt } : {}),
+      action: "pipeline.trigger",
+      target: {
+        projectId,
+        ...(customerId ? { customerId } : {}),
+        ...(deploymentId ? { deploymentId } : {}),
+        ...(runId ? { runId } : {}),
+        ...(correlationId ? { correlationId } : {}),
+        ...(version ? { version } : {}),
+        ...(typeof targetPort === "number" ? { targetPort } : {}),
+      },
+      ...(constraints ? { constraints } : {}),
+      ...(metadata ? { metadata } : {}),
+    },
+    requestOptions
+  );
+}
+
+export function retryAutonomousPipeline(projectId, options = {}) {
+  return executePipelineDirective(
+    {
+      ...(options.directiveId ? { directiveId: options.directiveId } : {}),
+      ...(options.issuedAt ? { issuedAt: options.issuedAt } : {}),
+      action: "pipeline.retry",
+      target: {
+        projectId,
+        ...(options.customerId ? { customerId: options.customerId } : {}),
+        ...(options.deploymentId ? { deploymentId: options.deploymentId } : {}),
+        ...(options.runId ? { runId: options.runId } : {}),
+        ...(options.correlationId ? { correlationId: options.correlationId } : {}),
+        ...(options.version ? { version: options.version } : {}),
+      },
+      ...(options.constraints ? { constraints: options.constraints } : {}),
+      ...(options.metadata ? { metadata: options.metadata } : {}),
+    },
+    options.requestOptions
+  );
+}
+
+export function cancelAutonomousPipeline(projectId, runId, options = {}) {
+  return executePipelineDirective(
+    {
+      ...(options.directiveId ? { directiveId: options.directiveId } : {}),
+      ...(options.issuedAt ? { issuedAt: options.issuedAt } : {}),
+      action: "pipeline.cancel",
+      target: {
+        projectId,
+        ...(runId ? { runId } : {}),
+        ...(options.customerId ? { customerId: options.customerId } : {}),
+        ...(options.deploymentId ? { deploymentId: options.deploymentId } : {}),
+        ...(options.correlationId ? { correlationId: options.correlationId } : {}),
+      },
+      ...(options.constraints ? { constraints: options.constraints } : {}),
+      ...(options.metadata ? { metadata: options.metadata } : {}),
+    },
+    options.requestOptions
+  );
+}
+
+export function promoteAutonomousDeployment(projectId, deploymentId, options = {}) {
+  return executePipelineDirective(
+    {
+      ...(options.directiveId ? { directiveId: options.directiveId } : {}),
+      ...(options.issuedAt ? { issuedAt: options.issuedAt } : {}),
+      action: "deploy.promote",
+      target: {
+        projectId,
+        deploymentId,
+        ...(options.customerId ? { customerId: options.customerId } : {}),
+        ...(options.version ? { version: options.version } : {}),
+        ...(typeof options.targetPort === "number" ? { targetPort: options.targetPort } : {}),
+      },
+      ...(options.constraints ? { constraints: options.constraints } : {}),
+      ...(options.metadata ? { metadata: options.metadata } : {}),
+    },
+    options.requestOptions
+  );
+}
+
+export function rollbackAutonomousDeployment(projectId, deploymentId, options = {}) {
+  return executePipelineDirective(
+    {
+      ...(options.directiveId ? { directiveId: options.directiveId } : {}),
+      ...(options.issuedAt ? { issuedAt: options.issuedAt } : {}),
+      action: "deploy.rollback",
+      target: {
+        projectId,
+        ...(deploymentId ? { deploymentId } : {}),
+        ...(options.customerId ? { customerId: options.customerId } : {}),
+        ...(options.version ? { version: options.version } : {}),
+      },
+      ...(options.constraints ? { constraints: options.constraints } : {}),
+      ...(options.metadata ? { metadata: options.metadata } : {}),
+    },
+    options.requestOptions
+  );
+}
