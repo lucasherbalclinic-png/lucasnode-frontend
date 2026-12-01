@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="sw">
 <head>
+  <script src="config.js"></script>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>LucasNode</title>
@@ -516,6 +517,7 @@ input[type=file]{ display:none; }
         </div>
         <div class="editor-actions">
           <button class="btn btn-primary" type="button" onclick="runPreview()">▶ Run</button>
+          <button class="btn btn-secondary" type="button" id="buildProjectButton" onclick="startBuildRun()">⚙️ Build</button>
           <button class="btn btn-secondary" type="button" onclick="saveEditorCode()">💾 Hifadhi</button>
           <button class="btn btn-secondary" type="button" onclick="runInspect()">🔍 Inspect</button>
           <button class="btn btn-secondary" type="button" onclick="exportZip()">⬇ ZIP</button>
@@ -723,7 +725,9 @@ input[type=file]{ display:none; }
       <form class="form" onsubmit="createTovuti(event)">
         <div class="field"><label>Jina *</label><input class="input" id="tovutiName" placeholder="Tovuti yangu" required></div>
         <div class="field"><label>Slug *</label><input class="input" id="tovutiSlug" placeholder="tovuti-yangu" required></div>
-        <div class="field"><label>HTML (lazima kuwa na &lt;html&gt; au &lt;body&gt;)</label><textarea class="textarea" id="tovutiHtml" placeholder="<html><body><h1>Hello</h1></body></html>" required></textarea></div>
+        <div class="field"><label>HTML (lazima kuwa na &lt;html&gt; au &lt;body&gt;)</label><textarea class="textarea" id="tovutiHtml" placeholder="<html><body><h1>Hello</h1>
+  <script src="./lucasnode-api.js" defer></script>
+</body></html>" required></textarea></div>
         <button class="btn btn-primary btn-full" type="submit">💾 Hifadhi Tovuti</button>
       </form>
     </div>
@@ -776,7 +780,7 @@ input[type=file]{ display:none; }
 
 </body>
 <script>
-const API_ORIGIN = "https://api.lucasnode.com";
+const API_ORIGIN = window.LUCASNODE_CONFIG.API_BASE_URL;
 const LS_TOKEN = "lucasnode_access_token";
 const LS_REFRESH = "lucasnode_refresh_token";
 const LS_USER = "lucasnode_user";
@@ -882,8 +886,9 @@ async function apiRequest(method, path, body, retry = true){
   try{
     const res = await rawFetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
     const data = await res.json().catch(() => ({ success:false, error:"Jibu si JSON." }));
-    if(res.status === 401 && retry && getRefreshToken() && await refreshSession()){
-      return apiRequest(method, path, body, false);
+    if(res.status === 401){
+      clearSession();
+      showAuthGate();
     }
     return { ok: res.ok, status: res.status, data };
   }catch{
@@ -930,34 +935,88 @@ async function authPost(path, body){
 }
 function submitAuth(e){
   e.preventDefault();
+
   return withBusy(e, async () => {
-    const email = $("authEmail").value.trim().toLowerCase();
-    const password = $("authPassword").value;
-    if(!email || !password){ toast("Jaza barua pepe na nenosiri.", "err"); return; }
-    if(authMode === "register"){
-      if(password.length < 10){ toast("Nenosiri liwe na angalau herufi 10.", "err"); return; }
-      const display_name = $("authName").value.trim();
-      const { ok, data } = await authPost("/api/idhini/jisajili", { email, password, display_name });
-      if(ok && data?.success){
-        if(data.session){ saveSession(data.session, data.user); toast("Akaunti imetengenezwa. Karibu!", "ok"); initApp(); }
-        else { toast("Akaunti imetengenezwa. Angalia barua pepe kuthibitisha, kisha ingia.", "ok"); setAuthTab("login"); }
-      } else toast(data?.error || "Usajili umeshindikana.", "err");
-    } else {
-      const { ok, data } = await authPost("/api/idhini/kuingia", { email, password });
-      if(ok && data?.success && data.session){
-        saveSession(data.session, data.user);
-        $("authPassword").value = "";
-        toast("Karibu, " + (data.user?.email || "") + "!", "ok");
-        initApp();
-      } else toast(data?.error || "Barua pepe au nenosiri si sahihi.", "err");
+    try {
+      const auth = window.LucasNodeAuth;
+
+      if (!auth) {
+        throw new Error("LucasNode Native Authentication haijapakiwa.");
+      }
+
+      const email = $("authEmail").value.trim().toLowerCase();
+      const password = $("authPassword").value;
+
+      if (!email || !password) {
+        toast("Jaza barua pepe na nenosiri.", "err");
+        return;
+      }
+
+      let result;
+
+      if (authMode === "register") {
+        if (password.length < 8) {
+          toast("Nenosiri liwe na angalau herufi 8.", "err");
+          return;
+        }
+
+        const display_name = $("authName").value.trim();
+        result = await auth.registerUser({ email, password, display_name });
+      } else {
+        result = await auth.loginUser({ email, password });
+      }
+
+      if (!result || result.success === false || result.error) {
+        throw new Error(result?.error || result?.message || "Ombi la Authentication limeshindwa.");
+      }
+
+      const session = result.session || (
+        result.token || result.access_token
+          ? { access_token: result.token || result.access_token }
+          : null
+      );
+      const user = result.user;
+
+      if (!session?.access_token) {
+        throw new Error("Backend haikurudisha session ya LucasNode.");
+      }
+
+      saveSession(session, user || null);
+      $("authPassword").value = "";
+
+      if (authMode === "register") {
+        toast("Akaunti ya LucasNode imetengenezwa. Karibu!", "ok");
+      } else {
+        toast("Karibu, " + (user?.email || email) + "!", "ok");
+      }
+
+      initApp();
+    } catch (error) {
+      toast(error.message || "Authentication imeshindikana.", "err");
     }
   });
 }
 async function logout(){
-  if(isLoggedIn()) await apiRequest("POST", "/api/idhini/toka", {}, false);
-  clearSession(); showAuthGate();
-  if(typeof resetEditor === "function") resetEditor();
-  toast("Umetoka kwenye akaunti.", "ok");
+  try {
+    if (!window.LucasNodeAuth) {
+      throw new Error("LucasNode Authentication haijapakiwa.");
+    }
+
+    if (window.LucasNodeAuth.isLoggedIn()) {
+      await window.LucasNodeAuth.logoutUser();
+    } else {
+      window.LucasNodeAuth.clearAuthSession();
+    }
+
+    clearSession();
+    showAuthGate();
+
+    if (typeof resetEditor === "function") resetEditor();
+
+    toast("Umetoka kwenye akaunti.", "ok");
+  } catch (error) {
+    toast(error.message || "Imeshindikana kutoka kwenye akaunti.", "err");
+  }
 }
 
 /* ---------- navigation ---------- */
@@ -1307,6 +1366,121 @@ document.addEventListener("keydown", (e) => {
   closeDrawer();
 });
 
+
+/* ---------- LucasNode Native Authentication Handler ---------- */
+window.submitAuth = async function(e){
+  if(e) e.preventDefault();
+
+  const email = document.getElementById("authEmail")?.value
+    ?.trim().toLowerCase();
+  const password = document.getElementById("authPassword")?.value;
+
+  if(!email || !password){
+    toast("Weka barua pepe na nenosiri.", "err");
+    return false;
+  }
+
+  const form = e?.target?.closest("form") || e?.target;
+  const buttonText =
+    e?.submitter?.textContent ||
+    e?.target?.closest?.("button")?.textContent || "";
+  const modeText = [
+    buttonText,
+    form?.dataset?.mode || "",
+    form?.querySelector('[name="auth_mode"]')?.value || "",
+    document.getElementById("authTitle")?.textContent || ""
+  ].join(" ").toLowerCase();
+
+  const isRegister = /jisajili|register|create account|tengeneza akaunti/.test(modeText);
+
+  try{
+    const auth = window.LucasNodeAuth;
+
+    if(!auth){
+      throw new Error("LucasNode Authentication haijapakiwa.");
+    }
+
+    let result;
+
+    if(isRegister){
+      const displayName =
+        document.getElementById("authName")?.value?.trim() ||
+        document.getElementById("displayName")?.value?.trim() ||
+        form?.querySelector('[name="display_name"]')?.value?.trim() || "";
+
+      result = await auth.registerUser({
+        email,
+        password,
+        display_name: displayName
+      });
+    }else{
+      result = await auth.loginUser({email, password});
+    }
+
+    if(!result || result.success === false){
+      throw new Error(result?.error || "Imeshindikana kuthibitisha akaunti.");
+    }
+
+    const session = result.session ||
+      (result.token || result.access_token
+        ? {access_token: result.token || result.access_token}
+        : null);
+
+    if(!session?.access_token){
+      throw new Error("LucasNode haikurudisha token ya uthibitisho.");
+    }
+
+    saveSession(session, result.user || null);
+
+    const passwordField = document.getElementById("authPassword");
+    if(passwordField) passwordField.value = "";
+
+    toast(
+      isRegister ? "Usajili umefanikiwa." : "Umeingia kwenye LucasNode.",
+      "success"
+    );
+
+    initApp();
+    return false;
+
+  }catch(error){
+    toast(error?.message || "Hitilafu wakati wa kuingia.", "err");
+    return false;
+  }
+};
+/* ---------- End LucasNode Native Authentication ---------- */
+
+/* LUCASNODE_AUTH_FORM_BINDING */
+document.addEventListener("submit", function(e){
+  const form = e.target;
+  if(!form?.querySelector?.("#authEmail") ||
+     !form?.querySelector?.("#authPassword")) return;
+
+  e.preventDefault();
+  e.stopImmediatePropagation();
+
+  window.submitAuth(e);
+}, true);
+
+document.addEventListener("click", function(e){
+  const button = e.target?.closest?.("button");
+  const form = button?.closest?.("form");
+
+  if(!button || !form ||
+     button.type === "submit" ||
+     !form.querySelector("#authEmail") ||
+     !form.querySelector("#authPassword")) return;
+
+  if(!/ingia|login|jisajili|register/i.test(button.textContent || "")) return;
+
+  e.preventDefault();
+  e.stopImmediatePropagation();
+
+  window.submitAuth(e);
+}, true);
+/* END LUCASNODE_AUTH_FORM_BINDING */
+
+
 /* ---------- init ---------- */
 function initApp(){
   hideAuthGate();
@@ -1317,19 +1491,32 @@ function initApp(){
 }
 async function bootstrap(){
   initSupabase();
-  if(!getToken()){ showAuthGate(); return; }
-  try{ state.user = JSON.parse(store.get(LS_USER) || "null"); }catch{ state.user = null; }
-  const r = await apiRequest("GET", "/api/idhini/mimi", null, false);
-  if(r.ok && r.data?.success && r.data.user){ state.user = r.data.user; initApp(); return; }
-  if(r.status === 0){ toast("Backend haipatikani. Jaribu tena.", "err"); showAuthGate(); return; }
-  if(await refreshSession()) initApp(); else showAuthGate();
+
+  if(!getToken()){
+    showAuthGate();
+    return;
+  }
+
+  try{
+    state.user = JSON.parse(store.get(LS_USER) || "null");
+  }catch{
+    state.user = null;
+  }
+
+  if(!state.user){
+    clearSession();
+    showAuthGate();
+    return;
+  }
+
+  initApp();
 }
 bootstrap();
 
         "use strict";
 /* LucasNode — Editor, Preview, Inspect, Approval gate, ZIP, Deploy (static) */
 const ED = {
-  projectId: "", files: {}, active: "index.html", ver: 0, saving: false, timer: null, console: [],
+  projectId: "", files: {}, active: "index.html", ver: 0, saving: false, building: false, timer: null, console: [],
   gate: { testedVer: -1, passed: false, testedHash: "", previewedVer: -1, approvedVer: -1, approvedHash: "" }
 };
 const STARTER = {
@@ -1696,6 +1883,136 @@ async function saveEditorCode(){
   } finally { ED.saving = false; }
 }
 
+
+/* ---------- Backend v2 Build Pipeline ---------- */
+async function startBuildRun(){
+  const button = $("buildProjectButton");
+
+  if(ED.building){
+    toast("Build tayari inaendelea kuombwa.", "err");
+    return;
+  }
+
+  if(!ED.projectId){
+    toast("Chagua project iliyopo kabla ya Build.", "err");
+    return;
+  }
+
+  if(!getToken()){
+    toast("Ingia kwenye akaunti kwanza ili kutumia Backend Build.", "err");
+    return;
+  }
+
+  if(!ED.files || typeof ED.files !== "object" || !ED.files["index.html"]){
+    toast("Project haina index.html. Tengeneza au pakia mafaili kwanza.", "err");
+    return;
+  }
+
+  ED.files[ED.active] = $("htmlEditor").value;
+
+  if(totalBytes(ED.files) > MAX_PROJECT_BYTES){
+    toast("Project imezidi kikomo cha 500 KB.", "err");
+    return;
+  }
+
+  ED.building = true;
+  const originalText = button ? button.textContent : "";
+
+  if(button){
+    button.disabled = true;
+    button.textContent = "⏳ Inatuma Build...";
+  }
+
+  try{
+    setNote("Hatua 1/3: Inahifadhi mafaili kwenye Backend...");
+
+    const saveError = await sbSaveFiles(ED.projectId, ED.files);
+
+    if(saveError){
+      throw new Error("Files hazijahifadhiwa. Build imesitishwa: " + sbErr(saveError));
+    }
+
+    clearDraft(ED.projectId);
+
+    setNote("Hatua 2/3: Inaunda Build Run kupitia Backend v2...");
+
+    const buildApi = await import("./src/api.js");
+
+    if(typeof buildApi.createProjectBuildRun !== "function"){
+      throw new Error("Build API haijapatikana kwenye src/api.js.");
+    }
+
+    const result = await buildApi.createProjectBuildRun(
+      ED.projectId,
+      {}
+    );
+
+    if(!result || !result.ok){
+      throw new Error(
+        result?.data?.error ||
+        result?.data?.message ||
+        result?.error ||
+        "Backend imeshindwa kuunda Build Run."
+      );
+    }
+
+    const body = result.data;
+
+    if(!body || body.success !== true || !body.data){
+      throw new Error(
+        body?.error ||
+        body?.message ||
+        "Backend response ya Build Run si sahihi."
+      );
+    }
+
+    const run = body.data;
+    const runId = run.id || run.build_run_id || run.run_id;
+
+    if(typeof runId !== "string" || !runId){
+      throw new Error("Backend haikurudisha Build Run ID.");
+    }
+
+    const execution = body.execution || {};
+    const stage = execution.currentStage || run.current_stage || "Haijatajwa";
+    const status = run.status || "PENDING";
+
+    const message =
+      "Build Run imeundwa: " + runId +
+      " | Status: " + status +
+      " | Stage: " + stage +
+      " | Started: " + (execution.started === true ? "YES" : "NO");
+
+    setNote(message);
+    toast(
+      execution.started === true
+        ? "Build Run imeanzishwa na Backend."
+        : "Build Run imeundwa. Inasubiri worker kuanza.",
+      "ok"
+    );
+
+    console.info("[LucasNode Build]", {
+      projectId: ED.projectId,
+      buildRunId: runId,
+      status,
+      execution
+    });
+
+  } catch(error){
+    const message = error?.message || "Hitilafu isiyojulikana ya Build.";
+    setNote("Build haijakamilika: " + message);
+    toast("Build imeshindwa: " + message, "err");
+    console.error("[LucasNode Build]", error);
+  } finally {
+    ED.building = false;
+
+    if(button){
+      button.disabled = false;
+      button.textContent = originalText || "⚙️ Build";
+    }
+  }
+}
+
 /* ---------- inspect (static tests + security checks) ---------- */
 function checkJs(code, name, add){
   if(/^\s*(import|export)\s/m.test(code)){ add("warn", name + ": ES module — syntax haikukaguliwa."); return; }
@@ -1935,6 +2252,104 @@ document.addEventListener("click", (e) => {
   const el = e.target.closest('[data-action="ed-tab"]');
   if(el) switchTab(el.dataset.path);
 });
+window.LucasNodeMainEditorBridge = {
+  getProjectId() {
+    return ED.projectId;
+  },
+
+  getFiles() {
+    return { ...ED.files };
+  },
+
+  async loadFiles(projectId) {
+    if (typeof projectId !== "string" || !projectId.trim()) {
+      throw new Error("Project ID si sahihi.");
+    }
+
+    const result = await sbLoadFiles(projectId);
+
+    if (result?.error) {
+      throw new Error(
+        result.error.message || "Imeshindikana kusoma mafaili ya mradi."
+      );
+    }
+
+    if (
+      !result?.files ||
+      typeof result.files !== "object" ||
+      Array.isArray(result.files)
+    ) {
+      throw new Error("Mradi hauna mafaili yanayoweza kuchambuliwa.");
+    }
+
+    return result.files;
+  },
+
+  async *iterateFiles(projectId, batchSize = 32) {
+    if (typeof projectId !== "string" || !projectId.trim()) {
+      throw new Error("Project ID si sahihi.");
+    }
+
+    const size = Math.max(1, Math.min(64, Number(batchSize) || 32));
+    const list = await apiRequest("GET", projectFilesPath(projectId));
+
+    if (!list.ok) {
+      const error = fileApiError(list, "Imeshindikana kupata orodha ya mafaili.");
+      throw new Error(error.message);
+    }
+
+    if (!Array.isArray(list.data?.files)) {
+      throw new Error("Orodha ya mafaili si sahihi.");
+    }
+
+    const items = list.data.files;
+    const totalFiles = items.length;
+
+    for (let start = 0; start < totalFiles; start += size) {
+      const batch = {};
+
+      for (const item of items.slice(start, start + size)) {
+        if (!item?.id || typeof item.path !== "string") {
+          throw new Error("Taarifa za file si sahihi.");
+        }
+
+        const result = await apiRequest(
+          "GET",
+          projectFilesPath(projectId) + "/" + encodeURIComponent(item.id)
+        );
+
+        if (!result.ok) {
+          const error = fileApiError(result, "Imeshindikana kusoma " + item.path);
+          throw new Error(error.message);
+        }
+
+        const file = result.data?.file;
+
+        if (!file || file.path !== item.path || typeof file.content !== "string") {
+          throw new Error("Maudhui ya file " + item.path + " si sahihi.");
+        }
+
+        batch[file.path] = file.content;
+      }
+
+      yield {
+        files: batch,
+        processedFiles: Math.min(start + size, totalFiles),
+        totalFiles
+      };
+
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+  },
+
+  getActiveFile() {
+    return ED.active;
+  }
+};
+
 </script>
+<script type="module" src="src/auth-bridge.js"></script>
+<script src="src/backend-v2.js" defer></script>
+<script type="module" src="src/autonomous/index.js"></script>
 </body>
 </html>
