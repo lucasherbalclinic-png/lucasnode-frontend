@@ -396,6 +396,36 @@ lucasnode        <div id="deployHistoryEmpty" class="empty">
           <p>Deployment utakayofanya itaonekana hapa.</p>
         </div>
         <div id="deployHistoryList" class="project-list" style="display:none"></div>
+      <div class="card" id="autonomousPipelinePanel" style="margin-top:16px">
+        <div class="section-head">
+          <div>
+            <div class="section-title">Autonomous Remote Pipeline</div>
+            <div class="section-sub">Dhibiti trigger, retry, cancel, promote, na rollback moja kwa moja kupitia /api/pipeline/*.</div>
+          </div>
+          <button class="btn btn-secondary" type="button" id="pipelineRefreshBtn">Refresh Runs</button>
+        </div>
+
+        <div class="field" style="margin-top:12px">
+          <label>Target Version / Deployment ID / Run ID</label>
+          <div style="display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))">
+            <input class="input" id="pipelineVersionInput" placeholder="Version (mf. v1.0.1)">
+            <input class="input" id="pipelineDeploymentIdInput" placeholder="Deployment ID">
+            <input class="input" id="pipelineRunIdInput" placeholder="Run ID">
+          </div>
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:12px">
+          <button class="btn btn-primary" type="button" id="pipelineTriggerBtn">Trigger</button>
+          <button class="btn btn-secondary" type="button" id="pipelineRetryBtn">Retry</button>
+          <button class="btn btn-secondary" type="button" id="pipelineCancelBtn">Cancel</button>
+          <button class="btn btn-secondary" type="button" id="pipelinePromoteBtn">Promote</button>
+          <button class="btn btn-secondary" type="button" id="pipelineRollbackBtn">Rollback</button>
+        </div>
+
+        <div id="pipelineStagesBox" class="hint" style="margin-top:12px">Stages: zinapakiwa...</div>
+        <div id="pipelineActiveRunBox" class="lookup-result" style="margin-top:10px" aria-live="polite">Hakuna run iliyochaguliwa bado.</div>
+        <div id="pipelineRunsList" class="project-list" style="margin-top:12px"></div>
+      </div>
       </div>
     </section>
 
@@ -796,6 +826,279 @@ Lucasnode.</p></div></div>      <div class="section"><div class="section-title">
 <script src="src/hosting/hosting.js" defer></script>
   <script src="src/builder/app-builder.js" defer></script>
   <script src="src/apikeys/api-keys.js" defer></script>
+
+<script type="module">
+import {
+  getPipelineStages,
+  getPipelineRun,
+  listProjectPipelineRuns,
+  triggerAutonomousRemotePipeline,
+  retryAutonomousPipeline,
+  cancelAutonomousPipeline,
+  promoteAutonomousDeployment,
+  rollbackAutonomousDeployment,
+} from "./src/api.js";
+
+const TERMINAL_STATUSES = new Set([
+  "completed",
+  "succeeded",
+  "failed",
+  "error",
+  "cancelled",
+  "canceled",
+]);
+
+let pollTimer = null;
+
+function selectedProjectId() {
+  const selectEl = document.getElementById("deployProject");
+  return selectEl && typeof selectEl.value === "string" ? selectEl.value.trim() : "";
+}
+
+function selectedEnv() {
+  const envEl = document.getElementById("deployEnv");
+  return envEl && typeof envEl.value === "string" ? envEl.value.trim() : "Preview";
+}
+
+function stopRunPolling() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+}
+
+function extractRunId(payload) {
+  return (
+    payload?.report?.runId ||
+    payload?.report?.result?.runId ||
+    payload?.run?.id ||
+    payload?.runId ||
+    payload?.id ||
+    document.getElementById("pipelineRunIdInput")?.value?.trim() ||
+    ""
+  );
+}
+
+function renderActiveRun(data) {
+  const box = document.getElementById("pipelineActiveRunBox");
+  if (!box) return;
+  const run = data?.run || data?.report || data;
+  const runId = run?.runId || run?.id || "";
+  const status = String(run?.status || run?.result?.status || "unknown");
+  const action = run?.action || run?.directive?.action || "";
+  const err = data?.error || run?.error || run?.result?.error || "";
+
+  if (runId) {
+    const runInput = document.getElementById("pipelineRunIdInput");
+    if (runInput && !runInput.value.trim()) runInput.value = runId;
+  }
+
+  box.textContent = JSON.stringify(
+    {
+      runId: runId || null,
+      status,
+      action: action || undefined,
+      error: err || undefined,
+      updatedAt: new Date().toISOString(),
+    },
+    null,
+    2
+  );
+}
+
+async function refreshPipelineRunsForProject(projectId) {
+  const listEl = document.getElementById("pipelineRunsList");
+  if (!listEl) return;
+  if (!projectId) {
+    listEl.innerHTML = "";
+    return;
+  }
+
+  try {
+    const res = await listProjectPipelineRuns(projectId);
+    const runs = Array.isArray(res?.runs)
+      ? res.runs
+      : Array.isArray(res?.data)
+        ? res.data
+        : Array.isArray(res)
+          ? res
+          : [];
+
+    if (!runs.length) {
+      listEl.innerHTML = '<div class="hint">Hakuna pipeline runs zilizorekodiwa kwa project hii bado.</div>';
+      return;
+    }
+
+    listEl.innerHTML = runs
+      .map((r) => {
+        const id = String(r.runId || r.id || "");
+        const st = String(r.status || "unknown");
+        const act = String(r.action || r.trigger || "");
+        return `<div class="card" style="padding:10px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center;gap:8px">
+          <div>
+            <strong>${id || "Run"}</strong>
+            <div class="hint">Status: ${st}${act ? " • " + act : ""}</div>
+          </div>
+          <button class="btn btn-secondary" type="button" data-inspect-run="${id}">Fuatilia</button>
+        </div>`;
+      })
+      .join("");
+
+    listEl.querySelectorAll("[data-inspect-run]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const rid = btn.getAttribute("data-inspect-run");
+        if (!rid) return;
+        const runInput = document.getElementById("pipelineRunIdInput");
+        if (runInput) runInput.value = rid;
+        await inspectAndPollRun(rid);
+      });
+    });
+  } catch (err) {
+    listEl.innerHTML = `<div class="hint">Hitilafu kupakia runs: ${err?.message || "kosa"}</div>`;
+  }
+}
+
+async function inspectAndPollRun(runId) {
+  stopRunPolling();
+  if (!runId) return;
+
+  const pollOnce = async () => {
+    const detail = await getPipelineRun(runId);
+    renderActiveRun(detail);
+    const st = String(
+      detail?.run?.status || detail?.status || detail?.report?.status || ""
+    ).toLowerCase();
+    if (!st || TERMINAL_STATUSES.has(st)) {
+      stopRunPolling();
+    }
+  };
+
+  await pollOnce();
+  pollTimer = setInterval(() => {
+    pollOnce().catch((err) => {
+      stopRunPolling();
+      const box = document.getElementById("pipelineActiveRunBox");
+      if (box) box.textContent = err?.message || "Hitilafu kufuatilia run.";
+    });
+  }, 3000);
+}
+
+async function loadStagesOnce() {
+  const stagesEl = document.getElementById("pipelineStagesBox");
+  if (!stagesEl) return;
+  try {
+    const res = await getPipelineStages();
+    const stages = Array.isArray(res?.stages)
+      ? res.stages
+      : Array.isArray(res)
+        ? res
+        : [];
+    stagesEl.textContent = stages.length
+      ? "Stages: " + stages.map((s) => (typeof s === "string" ? s : s.name || s.id)).join(" -> ")
+      : "Stages: zimepatikana.";
+  } catch (err) {
+    stagesEl.textContent = "Stages: " + (err?.message || "hazijapatikana");
+  }
+}
+
+function collectOptions() {
+  const version = document.getElementById("pipelineVersionInput")?.value?.trim() || undefined;
+  const deploymentId = document.getElementById("pipelineDeploymentIdInput")?.value?.trim() || undefined;
+  const runId = document.getElementById("pipelineRunIdInput")?.value?.trim() || undefined;
+  return {
+    ...(version ? { version } : {}),
+    ...(deploymentId ? { deploymentId } : {}),
+    ...(runId ? { runId } : {}),
+    metadata: { environment: selectedEnv(), source: "lucasnode-frontend-main" },
+  };
+}
+
+async function runDirectiveAction(fn, label) {
+  const projectId = selectedProjectId();
+  if (!projectId) {
+    if (typeof window.toast === "function") window.toast("Chagua project kwanza.", "err");
+    return;
+  }
+  const box = document.getElementById("pipelineActiveRunBox");
+  if (box) box.textContent = `Inatekeleza ${label}...`;
+
+  try {
+    const result = await fn(projectId, collectOptions());
+    renderActiveRun(result);
+    const runId = extractRunId(result);
+    await refreshPipelineRunsForProject(projectId);
+    if (runId) await inspectAndPollRun(runId);
+    if (typeof window.toast === "function") window.toast(`${label} imekamilika.`, "ok");
+  } catch (err) {
+    const msg = err?.message || `Imeshindwa ${label}.`;
+    if (box) box.textContent = msg;
+    if (typeof window.toast === "function") window.toast(msg, "err");
+  }
+}
+
+window.startDeployment = async function startDeployment(event) {
+  if (event && typeof event.preventDefault === "function") event.preventDefault();
+  await runDirectiveAction(
+    (pid, opts) => triggerAutonomousRemotePipeline(pid, opts),
+    "pipeline.trigger"
+  );
+};
+
+window.LucasNodeAutonomousPipeline = {
+  getPipelineStages,
+  getPipelineRun,
+  listProjectPipelineRuns,
+  triggerAutonomousRemotePipeline,
+  retryAutonomousPipeline,
+  cancelAutonomousPipeline,
+  promoteAutonomousDeployment,
+  rollbackAutonomousDeployment,
+  refreshProjectRuns: refreshPipelineRunsForProject,
+  inspectRun: inspectAndPollRun,
+};
+
+document.addEventListener("DOMContentLoaded", () => {
+  loadStagesOnce();
+
+  const projSelect = document.getElementById("deployProject");
+  if (projSelect) {
+    projSelect.addEventListener("change", () => {
+      refreshPipelineRunsForProject(selectedProjectId());
+    });
+  }
+
+  document.getElementById("pipelineRefreshBtn")?.addEventListener("click", () => {
+    const pid = selectedProjectId();
+    const rid = document.getElementById("pipelineRunIdInput")?.value?.trim();
+    if (pid) refreshPipelineRunsForProject(pid);
+    if (rid) inspectAndPollRun(rid);
+  });
+
+  document.getElementById("pipelineTriggerBtn")?.addEventListener("click", () =>
+    runDirectiveAction((pid, opts) => triggerAutonomousRemotePipeline(pid, opts), "pipeline.trigger")
+  );
+
+  document.getElementById("pipelineRetryBtn")?.addEventListener("click", () =>
+    runDirectiveAction((pid, opts) => retryAutonomousPipeline(pid, opts), "pipeline.retry")
+  );
+
+  document.getElementById("pipelineCancelBtn")?.addEventListener("click", () => {
+    const rid = document.getElementById("pipelineRunIdInput")?.value?.trim() || "";
+    runDirectiveAction((pid, opts) => cancelAutonomousPipeline(pid, rid, opts), "pipeline.cancel");
+  });
+
+  document.getElementById("pipelinePromoteBtn")?.addEventListener("click", () => {
+    const depId = document.getElementById("pipelineDeploymentIdInput")?.value?.trim() || "";
+    runDirectiveAction((pid, opts) => promoteAutonomousDeployment(pid, depId, opts), "deploy.promote");
+  });
+
+  document.getElementById("pipelineRollbackBtn")?.addEventListener("click", () => {
+    const depId = document.getElementById("pipelineDeploymentIdInput")?.value?.trim() || "";
+    runDirectiveAction((pid, opts) => rollbackAutonomousDeployment(pid, depId, opts), "deploy.rollback");
+  });
+});
+</script>
+
 </body>
 <script>
 const API_ORIGIN = (location.hostname === "localhost" || location.hostname === "127.0.0.1")
