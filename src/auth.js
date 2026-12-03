@@ -12,7 +12,7 @@
    POST /api/idhini/toka
 ========================================================= */
 
-const API_BASE_URL = "https://api.lucasnode.com";
+const API_BASE_URL = (location.hostname === "localhost" || location.hostname === "127.0.0.1") ? "http://127.0.0.1:1573" : "https://api.lucasnode.com";
 
 const SESSION_KEY = "lucasnode_session";
 const USER_KEY = "lucasnode_user";
@@ -82,6 +82,9 @@ function saveAuthSession(session, user) {
     JSON.stringify(session)
   );
 
+    // Share the authenticated access token with the central Dashboard API client.
+    localStorage.setItem("lucasnode_access_token", session.access_token);
+
   if (user) {
     sessionStorage.setItem(
       USER_KEY,
@@ -120,6 +123,8 @@ function getSavedUser() {
 function clearAuthSession() {
   sessionStorage.removeItem(SESSION_KEY);
   sessionStorage.removeItem(USER_KEY);
+  localStorage.removeItem("lucasnode_access_token");
+  localStorage.removeItem("lucasnode_user");
 }
 
 /**

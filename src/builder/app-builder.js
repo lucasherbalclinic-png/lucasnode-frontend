@@ -4,7 +4,7 @@
   const API_CONTRACTS = Object.freeze({
     createProject: {
       method: "POST",
-      path: "/api/v2/projects",
+      path: "/api/projects",
       body: {
         name: "string",
         slug: "string",
@@ -16,11 +16,15 @@
     },
     listProjects: {
       method: "GET",
-      path: "/api/v2/projects"
+      path: "/api/projects"
     },
     projectDetail: {
       method: "GET",
-      path: "/api/v2/projects/:projectId"
+      path: "/api/projects/:projectId"
+    },
+    aiBuilderGenerate: {
+      method: "POST",
+      path: "/api/projects/:projectId/ai-builder"
     }
   });
 
@@ -40,6 +44,7 @@
 
   let root;
   let selectedType = "web";
+  let activeProjectId = "";
 
   const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, char => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;",
@@ -184,6 +189,31 @@
           </p>
         </section>
 
+        <section class="ln-builder-panel" id="ln-ai-builder-panel">
+          <h3>05 · AI Builder & Remote Autonomous Pipeline</h3>
+          <p>Tuma maelezo (prompt) ili kutengeneza faili na kuingiza kazi kwenye autonomous pipeline remote.</p>
+
+          <label>
+            Project ID (inajaza kiotomatiki ukiumba project au weka ID halali)
+            <input id="ln-ai-project-id" maxlength="120"
+              placeholder="Mfano: proj_123456" autocomplete="off">
+          </label>
+
+          <label>
+            Maelezo ya mradi (Prompt)
+            <textarea id="ln-ai-prompt" rows="4" maxlength="20000"
+              placeholder="Mfano: Tengeneza tovuti ya biashara yenye kurasa za huduma, bidhaa, na mawasiliano."></textarea>
+          </label>
+
+          <div class="ln-builder-actions">
+            <button type="button" id="ln-ai-generate">
+              ⚡ Tuma Kwenye Remote Pipeline
+            </button>
+            <p id="ln-ai-status" role="status" aria-live="polite"></p>
+          </div>
+          <pre id="ln-ai-result" class="ln-file-note" aria-live="polite"></pre>
+        </section>
+
         <div class="ln-builder-actions">
           <button type="button" id="ln-builder-create">
             <span aria-hidden="true">＋</span> Create Project
@@ -250,6 +280,19 @@
     });
 
     root.querySelector("#ln-builder-create").addEventListener("click", createProject);
+    root.querySelector("#ln-ai-generate").addEventListener("click", generateWithAiBuilder);
+
+    window.addEventListener("lucasnode:builder-project-created", (event) => {
+      const p = event?.detail?.project || {};
+      const id = p.id || p.projectId || p.project_id || "";
+      if (id) {
+        activeProjectId = String(id);
+        const input = root?.querySelector("#ln-ai-project-id");
+        if (input && !input.value.trim()) {
+          input.value = activeProjectId;
+        }
+      }
+    });
 
     root.querySelector("#ln-file-create-form").addEventListener("submit", createWorkspaceFile);
     root.querySelector("#ln-file-content").addEventListener("input", updateWorkspaceFile);
@@ -290,26 +333,157 @@
       return;
     }
 
+    if (typeof window.apiRequest !== "function") {
+      message.textContent = "LucasNode API client haijaanzishwa. Ingia tena kwenye akaunti.";
+      return;
+    }
+
     button.disabled = true;
-    message.textContent =
-      "Taarifa zimehakikiwa. Project creation inasubiri muunganisho wa Backend v2.";
+    message.textContent = "Inaunda project...";
 
-    button.disabled = false;
+    try {
+      const response = await window.apiRequest(
+        "POST",
+        API_CONTRACTS.createProject.path,
+        project
+      );
 
-    window.dispatchEvent(new CustomEvent("lucasnode:builder-project-prepared", {
-      detail: { project, contract: API_CONTRACTS.createProject }
-    }));
+      if (!response?.ok || response.data?.success === false) {
+        throw new Error(
+          response?.data?.error ||
+          response?.data?.message ||
+          "Imeshindikana kuunda project."
+        );
+      }
+
+      const createdProject =
+        response.data?.project ||
+        response.data?.data?.project ||
+        response.data?.data ||
+        null;
+
+      message.textContent = "Project imeundwa kikamilifu.";
+
+      window.dispatchEvent(new CustomEvent("lucasnode:builder-project-created", {
+        detail: { project: createdProject || response.data }
+      }));
+
+      if (typeof window.loadProjects === "function") {
+        await window.loadProjects();
+      }
+    } catch (error) {
+      message.textContent = error?.message || "Imeshindikana kuwasiliana na Backend v2.";
+    } finally {
+      button.disabled = false;
+    }
   }
 
+
+
+  async function generateWithAiBuilder() {
+    const button = root.querySelector("#ln-ai-generate");
+    const statusEl = root.querySelector("#ln-ai-status");
+    const resultEl = root.querySelector("#ln-ai-result");
+    const projectIdInput = root.querySelector("#ln-ai-project-id");
+    const promptInput = root.querySelector("#ln-ai-prompt");
+
+    const rawProjectId = (
+      projectIdInput?.value ||
+      activeProjectId ||
+      window.LucasNodeActiveProjectId ||
+      ""
+    ).trim();
+    const requestText = (promptInput?.value || "").trim();
+
+    if (!rawProjectId) {
+      statusEl.textContent = "Weka Project ID kwanza au unda project mpya.";
+      return;
+    }
+
+    if (!requestText) {
+      statusEl.textContent = "Andika maelezo (prompt) ya mradi unaotaka kutengeneza.";
+      return;
+    }
+
+    if (typeof window.apiRequest !== "function") {
+      statusEl.textContent = "LucasNode API client haijaanzishwa. Ingia tena kwenye akaunti.";
+      return;
+    }
+
+    button.disabled = true;
+    statusEl.textContent = "Inatuma kwenye autonomous pipeline remote...";
+    if (resultEl) resultEl.textContent = "";
+
+    try {
+      const endpoint = API_CONTRACTS.aiBuilderGenerate.path.replace(
+        ":projectId",
+        encodeURIComponent(rawProjectId)
+      );
+
+      const response = await window.apiRequest("POST", endpoint, {
+        request: requestText,
+        pipelineMode: "autonomous-remote"
+      });
+
+      const payload = response?.data || {};
+
+      if (!response?.ok || payload.success === false) {
+        const reason =
+          payload.error ||
+          payload.message ||
+          (payload.status === "NEEDS_CLARIFICATION"
+            ? "Maelezo yanahitaji ufafanuzi zaidi."
+            : "Imeshindikana kutekeleza AI Builder.");
+        statusEl.textContent = reason;
+        if (resultEl) {
+          resultEl.textContent = JSON.stringify({
+            status: payload.status || response?.status || "ERROR",
+            code: payload.code || null,
+            conflictingPaths: payload.conflictingPaths || null,
+            analysis: payload.analysis || null
+          }, null, 2);
+        }
+        return;
+      }
+
+      activeProjectId = rawProjectId;
+      statusEl.textContent =
+        "Imetumwa kwenye pipeline (" + (payload.status || "QUEUED") + ").";
+
+      if (resultEl) {
+        resultEl.textContent = JSON.stringify({
+          pipelineMode: "autonomous-remote",
+          status: payload.status,
+          framework: payload.framework,
+          filesSaved: (payload.files || []).map((f) => f.path),
+          buildRunId: payload.buildRun?.id || payload.buildRun?.runId || null,
+          started: Boolean(payload.execution?.started)
+        }, null, 2);
+      }
+
+      window.dispatchEvent(new CustomEvent("lucasnode:ai-builder-completed", {
+        detail: { projectId: rawProjectId, mode: "autonomous-remote", result: payload }
+      }));
+
+      if (typeof window.loadProjects === "function") {
+        await window.loadProjects();
+      }
+    } catch (error) {
+      statusEl.textContent =
+        error?.message || "Hitilafu wakati wa kuwasiliana na remote pipeline.";
+    } finally {
+      button.disabled = false;
+    }
+  }
 
   let activeWorkspaceFile = "";
 
   const FILE_API_CONTRACTS = Object.freeze({
-    list: { method: "GET", path: "/api/v2/projects/:projectId/files" },
-    create: { method: "POST", path: "/api/v2/projects/:projectId/files" },
-    update: { method: "PUT", path: "/api/v2/projects/:projectId/files/:fileId" },
-    rename: { method: "PATCH", path: "/api/v2/projects/:projectId/files/:fileId" },
-    delete: { method: "DELETE", path: "/api/v2/projects/:projectId/files/:fileId" }
+    list: { method: "GET", path: "/api/projects/:projectId/files" },
+    create: { method: "POST", path: "/api/projects/:projectId/files" },
+    update: { method: "PUT", path: "/api/projects/:projectId/files/:fileId" },
+    rename: { method: "PATCH", path: "/api/projects/:projectId/files/:fileId" },
+    delete: { method: "DELETE", path: "/api/projects/:projectId/files/:fileId" }
   });
 
   function renderWorkspaceFiles() {

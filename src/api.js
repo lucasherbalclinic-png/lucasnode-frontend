@@ -24,7 +24,7 @@ localStorage.getItem("lucasnode_access_token")
  * Keep this URL only while the corresponding API endpoints
  * are still served by the LucasNode backend.
  */
-export const API_ORIGIN = "https://api.lucasnode.com";
+export const API_ORIGIN = (location.hostname === "localhost" || location.hostname === "127.0.0.1") ? "http://127.0.0.1:1573" : "https://api.lucasnode.com";
 
 /**
  * Default request timeout: 30 seconds.
@@ -81,19 +81,31 @@ function buildApiUrl(path) {
  * The backend must validate it before granting access.
  */
 async function getAccessToken() {
-  const { data, error } = await lucasnode.auth.getSession();
+  // Read the session created by LucasNode authentication.
+  try {
+    const storedSession = sessionStorage.getItem("lucasnode_session");
 
-  if (error) {
-    throw new LucasNodeApiError(
-      "Imeshindikana kusoma session ya mtumiaji.",
-      {
-        code: "SESSION_ERROR",
-        details: error.message,
+    if (storedSession) {
+      const session = JSON.parse(storedSession);
+      const token = session?.access_token || session?.accessToken;
+
+      if (typeof token === "string" && token.trim()) {
+        return token.trim();
       }
-    );
+    }
+  } catch {
+    // Continue to the shared access-token fallback.
   }
 
-  return data.session?.access_token || null;
+  // Support the existing login flow while both auth flows are unified.
+  try {
+    const token = localStorage.getItem("lucasnode_access_token");
+    return typeof token === "string" && token.trim()
+      ? token.trim()
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -294,6 +306,7 @@ export async function checkApiHealth() {
   });
 }
 
+<<<<<<< Updated upstream
 /**
  * Autonomous Remote Pipeline & Directives Client (/api/pipeline/*)
  */
@@ -442,4 +455,8 @@ export function rollbackAutonomousDeployment(projectId, deploymentId, options = 
     },
     options.requestOptions
   );
+=======
+if (typeof window !== "undefined" && typeof apiRequest === "function" && !window.apiRequest) {
+  window.apiRequest = apiRequest;
+>>>>>>> Stashed changes
 }
