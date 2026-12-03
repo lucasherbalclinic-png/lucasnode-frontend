@@ -148,7 +148,7 @@
         <div class="ak-panel">
           <strong>⚠️ API Key yako mpya</strong>
           <p class="ak-muted">Hii ndiyo nafasi pekee ya kuona secret hii. Ihifadhi mahali salama.</p>
-          <div class="ak-secret" id="ak-secret">${esc(revealedSecret)}</div>
+          <div class="ak-secret" id="ak-secret" data-allow-copy="true">${esc(revealedSecret)}</div>
           <div class="ak-actions">
             <button type="button" class="ak-primary" data-action="copy-secret">Nakili Secret</button>
             <button type="button" data-action="dismiss-secret">Nimeihifadhi</button>

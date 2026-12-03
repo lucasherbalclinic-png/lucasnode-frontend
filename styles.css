@@ -352,3 +352,25 @@ pre {
   .modal { padding: 1.5rem; }
   .toast { bottom: 1rem; right: 1rem; left: 1rem; max-width: none; }
 }
+
+/* Ulinzi wa kuzuia kuburuta/kunakili muundo wa app */
+body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+body input,
+body textarea,
+body [contenteditable="true"],
+body [data-allow-copy="true"],
+body .allow-copy {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+body img:not([data-allow-copy="true"]) {
+  -webkit-user-drag: none;
+  user-drag: none;
+}
