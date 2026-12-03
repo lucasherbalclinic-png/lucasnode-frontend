@@ -306,7 +306,6 @@ export async function checkApiHealth() {
   });
 }
 
-<<<<<<< Updated upstream
 /**
  * Autonomous Remote Pipeline & Directives Client (/api/pipeline/*)
  */
@@ -455,8 +454,6 @@ export function rollbackAutonomousDeployment(projectId, deploymentId, options = 
     },
     options.requestOptions
   );
-=======
 if (typeof window !== "undefined" && typeof apiRequest === "function" && !window.apiRequest) {
   window.apiRequest = apiRequest;
->>>>>>> Stashed changes
 }
