@@ -374,3 +374,26 @@ body img:not([data-allow-copy="true"]) {
   -webkit-user-drag: none;
   user-drag: none;
 }
+
+
+/* === Dashboard Copy & Selection Guard === */
+body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+img:not([data-allow-copy="true"]):not(.allow-copy) {
+  -webkit-user-drag: none;
+  user-drag: none;
+}
+[data-allow-copy="true"],
+[data-allow-copy="true"] *,
+.allow-copy,
+.allow-copy *,
+input,
+textarea,
+[contenteditable="true"] {
+  -webkit-user-select: text !important;
+  user-select: text !important;
+  -webkit-touch-callout: default !important;
+}

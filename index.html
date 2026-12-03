@@ -1099,6 +1099,36 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 </script>
 
+
+<script>
+(function () {
+  function isAllowedCopy(target) {
+    if (!target || typeof target.closest !== "function") return false;
+    return Boolean(
+      target.closest("[data-allow-copy=\"true\"], .allow-copy, input, textarea, [contenteditable=\"true\"]")
+    );
+  }
+
+  function lnBlockCopyKeys(e) {
+    if (isAllowedCopy(e.target)) return;
+    const key = (e.key || "").toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && ["c", "x", "a", "u", "s"].includes(key)) {
+      e.preventDefault();
+    }
+  }
+
+  ["contextmenu", "copy", "cut", "dragstart"].forEach(function (evt) {
+    document.addEventListener(evt, function (e) {
+      if (!isAllowedCopy(e.target)) {
+        e.preventDefault();
+      }
+    }, { capture: true });
+  });
+
+  document.addEventListener("keydown", lnBlockCopyKeys, { capture: true });
+})();
+</script>
+
 </body>
 <script>
 const API_ORIGIN = (location.hostname === "localhost" || location.hostname === "127.0.0.1")
