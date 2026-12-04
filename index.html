@@ -1103,10 +1103,26 @@ document.addEventListener("DOMContentLoaded", () => {
 <script>
 (function () {
   function isAllowedCopy(target) {
-    if (!target || typeof target.closest !== "function") return false;
+    if (!target) return false;
+    const el = target.nodeType === 1 ? target : target.parentElement;
+    if (!el || typeof el.closest !== "function") return false;
     return Boolean(
-      target.closest("[data-allow-copy=\"true\"], .allow-copy, input, textarea, [contenteditable=\"true\"]")
+      el.closest("#ak-secret, [data-allow-copy=\"true\"], .allow-copy, input, textarea, [contenteditable=\"true\"]")
     );
+  }
+
+  function clearSelectionIfDisallowed(target) {
+    if (isAllowedCopy(target)) return;
+    try {
+      const sel = window.getSelection && window.getSelection();
+      if (sel && sel.rangeCount > 0) {
+        const anchorAllowed = isAllowedCopy(sel.anchorNode);
+        const focusAllowed = isAllowedCopy(sel.focusNode);
+        if (!anchorAllowed || !focusAllowed) {
+          sel.removeAllRanges();
+        }
+      }
+    } catch (_) {}
   }
 
   function lnBlockCopyKeys(e) {
@@ -1114,18 +1130,22 @@ document.addEventListener("DOMContentLoaded", () => {
     const key = (e.key || "").toLowerCase();
     if ((e.ctrlKey || e.metaKey) && ["c", "x", "a", "u", "s"].includes(key)) {
       e.preventDefault();
+      e.stopPropagation();
+      clearSelectionIfDisallowed(e.target);
     }
   }
 
-  ["contextmenu", "copy", "cut", "dragstart"].forEach(function (evt) {
+  ["contextmenu", "copy", "cut", "dragstart", "selectstart"].forEach(function (evt) {
     document.addEventListener(evt, function (e) {
       if (!isAllowedCopy(e.target)) {
         e.preventDefault();
+        e.stopPropagation();
+        clearSelectionIfDisallowed(e.target);
       }
-    }, { capture: true });
+    }, { capture: true, passive: false });
   });
 
-  document.addEventListener("keydown", lnBlockCopyKeys, { capture: true });
+  document.addEventListener("keydown", lnBlockCopyKeys, { capture: true, passive: false });
 })();
 </script>
 
