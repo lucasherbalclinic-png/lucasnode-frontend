@@ -374,7 +374,7 @@ body img:not([data-allow-copy="true"]) {
   -webkit-user-drag: none;
   user-drag: none;
 }
-/* === Dashboard Copy & Selection Guard === */
+/* === LN_COPY_GUARD_LOCK:v1 | Dashboard Copy & Selection Guard === */
 html,
 body,
 #app,

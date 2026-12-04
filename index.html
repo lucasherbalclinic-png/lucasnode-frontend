@@ -1102,6 +1102,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
 <script>
 (function () {
+  const LN_COPY_GUARD_LOCK = "v1";
   function isAllowedCopy(target) {
     if (!target) return false;
     const el = target.nodeType === 1 ? target : target.parentElement;
